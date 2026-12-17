@@ -34,6 +34,7 @@ dialog form{display:grid;gap:10px}
 #results img{width:34px}
 #results{display:grid;gap:6px;max-height:220px;overflow:auto}
 footer{text-align:center;padding:24px;font-size:12px;color:var(--dim)}
+.count{display:block;font-size:3rem;line-height:1.2;color:#22a652}
 </style>
 </head>
 <body>
@@ -125,7 +126,7 @@ function render() {
     + (isAdmin ? btn('admin','🔒 Admin','',view==='admin'?'on':'') : '');
   const main = $('#main');
   if (view==='people') main.innerHTML = '<div class="grid">' + Object.entries(users).map(([id,u]) =>
-    `<button class="card person" data-a="view" data-id="${esc(id)}"><span>${esc(u.avatar)}</span><b>${esc(u.name)}</b><small>${movies.filter(m=>m.owner===id).length} titles</small></button>`).join('') + '</div>';
+    `<button class="card person" data-a="view" data-id="${esc(id)}"><span>${esc(u.avatar)}</span><b>${esc(u.name)}</b><strong class="count">${movies.filter(m=>m.owner===id).length}</strong></button>`).join('') + '</div>';
   else if (view==='admin') main.innerHTML = `<h2>Admin</h2><p>${Object.keys(users).length} people, ${movies.length} titles. You can edit or delete any title from the All tab.</p>${btn('newuser','+ Add user','','main')}`
     + Object.entries(users).map(([id,u]) => `<p class="row">${esc(u.avatar)} <b>${esc(u.name)}</b>${btn('rename','Rename',id)}${id!==me?btn('remove','Delete user',id):''}</p>`).join('');
   else {
