@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DaysGone</title>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600&family=Limelight&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#17131f;--card:#241e30;--text:#f3eefa;--dim:#a99fba;--accent:#f2b544;color-scheme:dark}
+[data-theme=light]{--bg:#eef0f6;--card:#fff;--text:#1d1b26;--dim:#625d73;--accent:#8a3ffc;color-scheme:light}
+[data-theme=sunset]{--bg:#2b1220;--card:#44192f;--text:#ffeee6;--dim:#d8a7a7;--accent:#ff8a5c}
+[data-theme=ocean]{--bg:#06232b;--card:#0d3742;--text:#e3fbff;--dim:#8fbcc5;--accent:#3ee0c5}
+[data-theme=forest]{--bg:#132019;--card:#1f3227;--text:#eef7e8;--dim:#a3bba6;--accent:#b7de5a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px Figtree,sans-serif}
+header,nav,main{max-width:1100px;margin:auto;padding:12px 16px}
+header,nav,.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+h1{font:2.2rem Limelight,serif;color:var(--accent);margin:0 auto 0 0}
+button,input,select{font:inherit;color:var(--text);background:var(--card);border:1px solid color-mix(in srgb,var(--dim) 45%,transparent);border-radius:8px;padding:8px 11px}
+button{cursor:pointer}
+button.on,button.main{background:var(--accent);color:var(--bg);border-color:var(--accent);font-weight:600}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:16px;margin-top:14px}
+.card{background:var(--card);border-radius:12px;overflow:hidden;display:flex;flex-direction:column}
+.poster{aspect-ratio:2/3;width:100%;object-fit:cover;display:grid;place-items:center;font-size:3rem}
+.info{padding:10px;border-top:2px dashed var(--bg);display:grid;gap:6px}
+.info b{line-height:1.25}
+small,.dim{color:var(--dim)}
+.info button{padding:4px 7px}
+.person{padding:18px;text-align:center;font-size:1rem}
+.person span{font-size:2.6rem;display:block}
+dialog{background:var(--bg);color:var(--text);border:1px solid var(--accent);border-radius:14px;width:min(420px,92vw)}
+dialog form{display:grid;gap:10px}
+#results button{display:flex;gap:8px;text-align:left;align-items:center}
+#results img{width:34px}
+#results{display:grid;gap:6px;max-height:220px;overflow:auto}
+footer{text-align:center;padding:24px;font-size:12px;color:var(--dim)}
+</style>
+</head>
+<body>
+<header>
+  <h1>DaysGone</h1>
+  <span id="account" class="row"></span>
+  <button id="mode" title="Light or dark"></button>
+  <select id="theme" aria-label="Theme">
+    <option value="dark">Midnight</option><option value="light">Daylight</option>
+    <option value="sunset">Sunset</option><option value="ocean">Ocean</option><option value="forest">Forest</option>
+  </select>
+</header>
+<nav id="nav"></nav>
+<main id="main">Loading…</main>
+<dialog id="dlg"></dialog>
+<footer>This product uses the TMDB API but is not endorsed or certified by TMDB.</footer>
+
+<script type="module">
+// ====== FILL THESE IN (see README) ======
+const firebaseConfig = { apiKey:"PASTE", authDomain:"PASTE", projectId:"PASTE", appId:"PASTE" };
+const TMDB_KEY = "PASTE";
+// ========================================
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const AVATARS = ['🦊','🐼','🐯','🐸','🦉','🐙','🦄','👽','🤖','🧙','🥷','🧛'];
+const GENRES = ['Action','Adventure','Animation','Comedy','Crime','Documentary','Drama','Family','Fantasy','History','Horror','Music','Mystery','Romance','Science Fiction','Thriller','War','Western'];
+const langName = c => { try { return new Intl.DisplayNames(['en'],{type:'language'}).of(c) } catch { return c } };
+const opts = (list, sel) => list.map(x => `<option ${x===sel?'selected':''}>${esc(x)}</option>`).join('');
+
+// Themes
+const setTheme = t => { document.documentElement.dataset.theme = t; $('#theme').value = t; $('#mode').textContent = t==='light'?'🌙':'☀️'; localStorage.theme = t };
+setTheme(localStorage.theme || 'dark');
+$('#theme').onchange = e => setTheme(e.target.value);
+$('#mode').onclick = () => setTheme($('#theme').value==='light'?'dark':'light');
+
+if (firebaseConfig.apiKey === 'PASTE') { $('#main').textContent = 'Almost there: add your Firebase and TMDB keys in index.html (see README).'; throw 0 }
+
+const V = 'https://www.gstatic.com/firebasejs/10.12.2/firebase-';
+const { initializeApp } = await import(V+'app.js');
+const A = await import(V+'auth.js');
+const F = await import(V+'firestore.js');
+const app = initializeApp(firebaseConfig), auth = A.getAuth(app), db = F.getFirestore(app);
+const email = u => u.trim().toLowerCase() + '@daysgone.example.com';
+
+let me = null, isAdmin = false, unlocked = false, users = {}, movies = [], banned = [];
+let view = 'all', q = '', genre = '';
+
+const fail = e => alert(e.code === 'permission-denied' ? 'You do not have permission to do that.' : e.message);
+F.onSnapshot(F.collection(db,'users'), s => { users = Object.fromEntries(s.docs.map(d => [d.id, d.data()])); render() }, fail);
+F.onSnapshot(F.collection(db,'movies'), s => { movies = s.docs.map(d => ({id:d.id, ...d.data()})).sort((a,b) => b.at - a.at); render() }, fail);
+A.onAuthStateChanged(auth, async u => {
+  me = u?.uid || null; unlocked = false; view = 'all';
+  isAdmin = !!me && (await F.getDoc(F.doc(db,'admins',me))).exists();
+  render();
+});
+
+const btn = (a, label, id='', cls='') => `<button data-a="${a}" data-id="${esc(id)}" class="${cls}">${label}</button>`;
+
+function card(m) {
+  const u = users[m.owner] || {name:'?', avatar:'❔'}, r = m.reactions || {};
+  const react = [['like','👍'],['meh','😐'],['dislike','👎']].map(([k,e]) =>
+    btn('react:'+k, `${e} ${Object.values(r).filter(v => v===k).length}`, m.id, r[me]===k?'on':'')).join('');
+  const own = me && users[me] && (m.owner===me || isAdmin);
+  return `<article class="card">${m.poster?.startsWith('https://') ? `<img class="poster" loading="lazy" src="${esc(m.poster)}" alt="">` : '<div class="poster">🎬</div>'}
+  <div class="info"><b>${esc(m.title)}</b>
+  <small>${esc(m.genre)}, ${esc(m.year||'year unknown')}<br>${esc(m.lang||'language unknown')}, ${m.type==='tv'?'Web series':'Movie'}</small>
+  ${m.note ? `<small>“${esc(m.note)}”</small>` : ''}
+  <small>${esc(u.avatar)} ${esc(u.name)}</small>
+  <div class="row">${react}</div>
+  <div class="row">${own ? btn('edit','✏️ Edit',m.id)+btn('del','🗑️',m.id) : ''}${users[me] && m.owner!==me ? btn('copy','➕ My list',m.id) : ''}</div></div></article>`;
+}
+
+function grid() {
+  const list = movies.filter(m => (view==='all' || m.owner===view) && (!genre || m.genre===genre) && m.title.toLowerCase().includes(q));
+  return list.map(card).join('') || '<p class="dim">Nothing here yet.</p>';
+}
+
+function render() {
+  if (view==='admin' && !(isAdmin && unlocked)) view = 'all';
+  $('#account').innerHTML = me ? `<span>${esc(users[me]?.avatar)} ${esc(users[me]?.name||'')}</span>${users[me]?btn('profile','Profile'):''}${btn('logout','Log out')}` : btn('login','Log in / Join','','main');
+  $('#nav').innerHTML = btn('view','🎞️ All','all',view==='all'?'on':'') + btn('view','👥 People','people',view==='people'?'on':'')
+    + (users[me] ? btn('view','⭐ My collection',me,view===me?'on':'') + btn('add','+ Add title','','main') : '')
+    + (isAdmin ? btn('admin','🔒 Admin','',view==='admin'?'on':'') : '');
+  const main = $('#main');
+  if (view==='people') main.innerHTML = '<div class="grid">' + Object.entries(users).map(([id,u]) =>
+    `<button class="card person" data-a="view" data-id="${esc(id)}"><span>${esc(u.avatar)}</span><b>${esc(u.name)}</b><small>${movies.filter(m=>m.owner===id).length} titles</small></button>`).join('') + '</div>';
+  else if (view==='admin') main.innerHTML = `<h2>Admin</h2><p>${Object.keys(users).length} people, ${movies.length} titles. You can edit or delete any title from the All tab.</p>${btn('newuser','+ Add user','','main')}`
+    + Object.entries(users).map(([id,u]) => `<p class="row">${esc(u.avatar)} <b>${esc(u.name)}</b>${btn('rename','Rename',id)}${id!==me?btn('remove','Delete user',id):''}</p>`).join('');
+  else {
+    const mine = movies.filter(m => m.owner===view);
+    const title = view==='all' ? '' : `<h2>${esc(users[view]?.avatar)} ${esc(users[view]?.name)}</h2><p class="dim">${mine.filter(m=>m.type!=='tv').length} movies, ${mine.filter(m=>m.type==='tv').length} series</p>`;
+    main.innerHTML = `${title}<div class="row"><input id="q" placeholder="Search titles" value="${esc(q)}"><select id="gf" aria-label="Genre"><option value="">All genres</option>${opts(GENRES,genre)}</select></div><div class="grid" id="grid">${grid()}</div>`;
+    $('#q').oninput = e => { q = e.target.value.toLowerCase(); $('#grid').innerHTML = grid() };
+    $('#gf').onchange = e => { genre = e.target.value; $('#grid').innerHTML = grid() };
+  }
+}
+
+// One dialog for every form
+function dialog(title, body, onSave) {
+  const d = $('#dlg');
+  d.innerHTML = `<form><h3>${title}</h3>${body}<div class="row"><button class="main">Save</button><button type="button" id="x">Cancel</button></div></form>`;
+  $('#x').onclick = () => d.close();
+  d.querySelector('form').onsubmit = async e => {
+    e.preventDefault();
+    try { await onSave(Object.fromEntries(new FormData(e.target))); d.close() } catch (err) { fail(err) }
+  };
+  d.showModal();
+}
+const profileFields = (u={}) => `<input name="name" placeholder="Display name" maxlength="30" required value="${esc(u.name)}"><select name="avatar" aria-label="Avatar">${opts(AVATARS,u.avatar)}</select>`;
+const loginFields = '<input name="user" placeholder="Username (letters, numbers, _)" pattern="[A-Za-z0-9_]{3,20}" required><input name="pass" type="password" placeholder="Password (6+ characters)" minlength="6" required>';
+
+function movieForm(old) {
+  let m = old ? {...old} : {poster:'', year:'', lang:'', type:'movie'};
+  dialog(old?'Edit title':'Add title', `
+    <div class="row"><input name="title" placeholder="Movie or series name" required value="${esc(m.title)}"><button type="button" id="find">Find poster</button></div>
+    <div id="results"></div>
+    <label>Genre <select name="genre">${opts(GENRES,m.genre)}</select></label>
+    <input name="year" placeholder="Released year" value="${esc(m.year)}">
+    <input name="lang" placeholder="Language" value="${esc(m.lang)}">
+    <select name="type" aria-label="Type"><option value="movie">Movie</option><option value="tv" ${m.type==='tv'?'selected':''}>Web series</option></select>
+    <input name="poster" type="url" placeholder="Poster link (filled automatically)" value="${esc(m.poster)}">
+    <input name="note" placeholder="Your one-line take (optional)" maxlength="120" value="${esc(m.note)}">`,
+  async f => {
+    const data = {...f, title:f.title.trim()};
+    if (old) await F.updateDoc(F.doc(db,'movies',old.id), data);
+    else await F.addDoc(F.collection(db,'movies'), {...data, owner:me, reactions:{}, at:Date.now()});
+  });
+  $('#find').onclick = async () => {
+    const form = $('#dlg form'), box = $('#results');
+    box.textContent = 'Searching…';
+    try {
+      const res = await fetch(`https://api.themoviedb.org/3/search/multi?api_key=${TMDB_KEY}&query=${encodeURIComponent(form.title.value)}`);
+      if (!res.ok) throw 0;
+      const hits = (await res.json()).results.filter(x => x.media_type!=='person').slice(0,6);
+      box.innerHTML = hits.length ? '' : 'No match. You can type the details yourself.';
+      hits.forEach(h => {
+        const b = document.createElement('button'), year = (h.release_date||h.first_air_date||'').slice(0,4);
+        const poster = h.poster_path ? 'https://image.tmdb.org/t/p/w342'+h.poster_path : '';
+        b.type = 'button';
+        b.innerHTML = `${poster?`<img src="${esc(poster)}" alt="">`:'🎬'} ${esc(h.title||h.name)} (${esc(year)})`;
+        b.onclick = () => {
+          form.title.value = h.title||h.name; form.year.value = year; form.lang.value = langName(h.original_language);
+          form.type.value = h.media_type; form.poster.value = poster; box.innerHTML = '';
+        };
+        box.append(b);
+      });
+    } catch { box.textContent = 'Poster search failed. Check your TMDB key or network.' }
+  };
+}
+
+document.addEventListener('click', async e => {
+  const el = e.target.closest('[data-a]'); if (!el) return;
+  const {a, id} = el.dataset, m = movies.find(x => x.id===id);
+  try {
+    if (a==='view') { view = id; q = genre = ''; render() }
+    else if (a==='logout') await A.signOut(auth);
+    else if (a==='login') {
+      dialog('Log in', loginFields, f => A.signInWithEmailAndPassword(auth, email(f.user), f.pass));
+      const join = document.createElement('button'); join.type = 'button'; join.textContent = 'New here? Create account';
+      join.onclick = () => { $('#dlg').close(); dialog('Join DaysGone', loginFields + profileFields(), async f => {
+        const c = await A.createUserWithEmailAndPassword(auth, email(f.user), f.pass);
+        await F.setDoc(F.doc(db,'users',c.user.uid), {name:f.name.trim(), avatar:f.avatar});
+      }) };
+      $('#dlg form').append(join);
+    }
+    else if (a==='profile' || a==='rename') { const uid = a==='profile'?me:id; dialog('Edit profile', profileFields(users[uid]), f => F.updateDoc(F.doc(db,'users',uid), f)) }
+    else if (a.startsWith('react:')) {
+      if (!users[me]) return alert('Log in to react.');
+      const k = a.slice(6);
+      await F.updateDoc(F.doc(db,'movies',id), {['reactions.'+me]: m.reactions?.[me]===k ? F.deleteField() : k});
+    }
+    else if (a==='add') movieForm();
+    else if (a==='edit') movieForm(m);
+    else if (a==='del') { if (confirm(`Delete “${m.title}”?`)) await F.deleteDoc(F.doc(db,'movies',id)) }
+    else if (a==='copy') {
+      if (movies.some(x => x.owner===me && x.title===m.title && x.year===m.year)) return alert('Already in your collection.');
+      const {id:_, ...data} = m;
+      await F.addDoc(F.collection(db,'movies'), {...data, owner:me, note:'', reactions:{}, at:Date.now()});
+    }
+    else if (a==='admin') {
+      if (unlocked) { view = 'admin'; return render() }
+      dialog('Admin password', '<input name="pass" type="password" required>', async f => {
+        await A.reauthenticateWithCredential(auth.currentUser, A.EmailAuthProvider.credential(auth.currentUser.email, f.pass));
+        unlocked = true; view = 'admin'; render();
+      });
+    }
+    else if (a==='newuser') dialog('Add user', loginFields + profileFields(), async f => {
+      // A second app instance keeps the admin logged in
+      const extra = F && (await import(V+'app.js')).getApps().find(x => x.name==='extra') || initializeApp(firebaseConfig,'extra');
+      const c = await A.createUserWithEmailAndPassword(A.getAuth(extra), email(f.user), f.pass);
+      await F.setDoc(F.doc(db,'users',c.user.uid), {name:f.name.trim(), avatar:f.avatar});
+      await A.signOut(A.getAuth(extra));
+    });
+    else if (a==='remove' && confirm(`Delete ${users[id].name} and all their titles?`)) {
+      const batch = F.writeBatch(db);
+      batch.set(F.doc(db,'banned',id), {name:users[id].name});
+      batch.delete(F.doc(db,'users',id));
+      movies.forEach(x => {
+        if (x.owner===id) batch.delete(F.doc(db,'movies',x.id));
+        else if (x.reactions?.[id]) batch.update(F.doc(db,'movies',x.id), {['reactions.'+id]: F.deleteField()});
+      });
+      await batch.commit();
+    }
+  } catch (err) { fail(err) }
+});
+</script>
+</body>
+</html>
