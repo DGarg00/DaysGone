@@ -56,6 +56,7 @@ section h3{margin:18px 0 2px}
 .prow .av{font-size:2rem}
 .prow .num{font-size:2.6rem;min-width:3.4ch;text-align:right;line-height:1}
 .prow span:last-child{border-left:2px solid var(--dim);padding-left:14px}
+.tag{display:inline-grid;place-items:center;min-width:22px;height:22px;padding:0 5px;margin-left:6px;border-radius:50%;font-size:12px;font-weight:700;color:#ff3d9a;background:#ff3d9a26;box-shadow:0 0 0 1px #ff3d9a55}
 </style>
 </head>
 <body>
@@ -122,7 +123,7 @@ function card(m) {
     btn('react:'+k, `${e} ${Object.values(r).filter(v => v===k).length}`, m.id, r[me]===k?'on':'')).join('');
   const own = me && users[me] && (m.owner===me || isAdmin);
   return `<article class="card">${m.poster?.startsWith('https://') ? `<img class="poster" draggable="false" loading="lazy" src="${esc(m.poster)}" alt="">` : '<div class="poster">🎬</div>'}
-  <div class="info"><b>${esc(m.title)}</b>
+  <div class="info"><div><b>${esc(m.title)}</b><span class="tag" title="${others(m)} others have this">${others(m)}</span></div>
   <small>${esc(m.genre)}, ${esc(m.year||'year unknown')}<br>${esc(m.lang||'language unknown')}, ${m.type==='tv'?'Web series':'Movie'}</small>
   ${m.note ? `<small>“${esc(m.note)}”</small>` : ''}
   <small>${esc(u.avatar)} ${esc(u.name)}</small>
@@ -133,6 +134,33 @@ function card(m) {
 const hue = id => { let h = 0; for (const c of id) h = (h*31 + c.charCodeAt(0)) % 360; return h };
 let timer, k = 0, ds = null;
 
+const TG = {28:'Action',12:'Adventure',16:'Animation',35:'Comedy',80:'Crime',99:'Documentary',18:'Drama',10751:'Family',14:'Fantasy',36:'History',27:'Horror',10402:'Music',9648:'Mystery',10749:'Romance',878:'Science Fiction',53:'Thriller',10752:'War',37:'Western',10759:'Action',10765:'Science Fiction',10768:'War',10762:'Family'};
+const fromTmdb = h => ({
+  title: h.title || h.name, year: (h.release_date || h.first_air_date || '').slice(0,4),
+  lang: langName(h.original_language), type: h.media_type,
+  poster: h.poster_path ? 'https://image.tmdb.org/t/p/w342' + h.poster_path : '',
+  genre: (h.genre_ids || []).map(i => TG[i]).find(Boolean) || 'Drama' });
+const key = m => m.title.trim().toLowerCase() + '|' + m.year;
+const others = m => new Set(movies.filter(x => x.owner !== m.owner && key(x) === key(m)).map(x => x.owner)).size;
+let found = {q:'', list:[]}, st;
+
+function resultCard(h, i) {
+  const p = fromTmdb(h), have = movies.some(x => x.owner === me && key(x) === key(p));
+  return `<article class="card">${p.poster ? `<img class="poster" src="${esc(p.poster)}" alt="">` : '<div class="poster">🎬</div>'}
+  <div class="info"><b>${esc(p.title)}</b><small>${esc(p.year || 'year unknown')}, ${esc(p.lang)}, ${p.type==='tv' ? 'Web series' : 'Movie'}</small>
+  ${have ? '<button disabled>✓ In your list</button>' : `<select aria-label="Genre">${opts(GENRES, p.genre)}</select>${btn('tmdb','+ Add',i,'main')}`}</div></article>`;
+}
+
+async function searchTmdb() {
+  const mine = q;
+  try {
+    const r = await fetch(`https://api.themoviedb.org/3/search/multi?api_key=${TMDB_KEY}&query=${encodeURIComponent(mine)}`);
+    if (!r.ok) throw 0;
+    found = {q:mine, list:(await r.json()).results.filter(x => x.media_type !== 'person').slice(0,18)};
+  } catch { found = {q:mine, list:[], msg:'<p class="dim">Search failed. Check your TMDB key or network.</p>'} }
+  if (q === mine) render();
+}
+
 function shelves(list) {
   const by = {};
   list.forEach(m => (by[m.genre || 'Other'] ||= []).push(m));
@@ -140,7 +168,6 @@ function shelves(list) {
     `<section><h3>${esc(g)} <small>${ms.length}</small></h3><div class="shelf">${ms.map(card).join('')}</div></section>`).join('')
     || '<p class="dim">Nothing here yet.</p>';
 }
-
 function startStage() {
   const st = $('#stage');
   if (!movies.length) { st.innerHTML = '<p class="dim">Add a title and it will light up the home page.</p>'; return }
@@ -165,10 +192,7 @@ function render() {
     + (isAdmin ? btn('admin','🔒 Admin','',view==='admin'?'on':'') : '');
   $('#nav').innerHTML = btn('view','Home','home',view==='home'?'on':'') + btn('mine','My Collection','',view===me?'on':'') + btn('view','People','people',view==='people'?'on':'');
   const main = $('#main'), count = id => movies.filter(m => m.owner===id).length;
-  if (q) {
-    const hits = movies.filter(m => [m.title, m.genre, users[m.owner]?.name].join(' ').toLowerCase().includes(q));
-    main.innerHTML = `<h2>Results for “${esc(q)}”</h2><div class="grid">${hits.map(card).join('') || '<p class="dim">No matches.</p>'}</div>`;
-  }
+  if (q) main.innerHTML = `<h2>Results for “${esc(q)}”</h2><div class="grid">${found.q===q ? (found.msg || found.list.map(resultCard).join('') || '<p class="dim">No matches on TMDB.</p>') : '<p class="dim">Searching…</p>'}</div>`;
   else if (view==='home') { main.innerHTML = '<div id="stage"></div>'; startStage() }
   else if (view==='people') main.innerHTML = '<div class="plist">' + Object.entries(users).sort((x, y) => count(y[0]) - count(x[0])).map(([id, u]) => {
     const c = count(id), col = `hsl(${hue(id)} 80% 55%)`;
@@ -182,7 +206,10 @@ function render() {
   }
 }
 
-$('#search').oninput = e => { q = e.target.value.trim().toLowerCase(); render() };
+$('#search').oninput = e => {
+  q = e.target.value.trim(); render(); clearTimeout(st);
+  if (q.length > 1) st = setTimeout(searchTmdb, 450);
+};
 // Mouse drag-to-scroll on shelves (touch and trackpads scroll natively)
 document.addEventListener('mousedown', e => { const sh = e.target.closest('.shelf'); if (sh) ds = {sh, x:e.pageX, l:sh.scrollLeft, moved:false} });
 document.addEventListener('mousemove', e => {
@@ -269,6 +296,10 @@ document.addEventListener('click', async e => {
       await F.updateDoc(F.doc(db,'movies',id), {['reactions.'+me]: m.reactions?.[me]===k ? F.deleteField() : k});
     }
     else if (a==='add') movieForm();
+    else if (a==='tmdb') {
+      if (!users[me]) return alert('Log in to add titles.');
+      await F.addDoc(F.collection(db,'movies'), {...fromTmdb(found.list[id]), genre: el.closest('.card').querySelector('select').value, note:'', owner:me, reactions:{}, at:Date.now()});
+    }
     else if (a==='edit') movieForm(m);
     else if (a==='del') { if (confirm(`Delete “${m.title}”?`)) await F.deleteDoc(F.doc(db,'movies',id)) }
     else if (a==='copy') {
