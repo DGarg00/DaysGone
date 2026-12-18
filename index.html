@@ -56,7 +56,15 @@ section h3{margin:18px 0 2px}
 .prow .av{font-size:2rem}
 .prow .num{font-size:2.6rem;min-width:3.4ch;text-align:right;line-height:1}
 .prow span:last-child{border-left:2px solid var(--dim);padding-left:14px}
-.tag{display:inline-grid;place-items:center;min-width:22px;height:22px;padding:0 5px;margin-left:6px;border-radius:50%;font-size:12px;font-weight:700;color:#ff3d9a;background:#ff3d9a26;box-shadow:0 0 0 1px #ff3d9a55}
+.tag{display:inline-grid;place-items:center;min-width:22px;height:22px;padding:0 5px;margin-left:6px;border:0;cursor:pointer;border-radius:50%;font-size:12px;font-weight:700;color:#ff3d9a;background:#ff3d9a26;box-shadow:0 0 0 1px #ff3d9a55}
+.hero{padding:16px;border-radius:14px;background:linear-gradient(135deg,#f5c51822,transparent);display:grid;gap:10px;margin-bottom:8px}
+.hero h2{color:#f5c518;margin:0}
+.hero input{font-size:1.1rem;padding:12px 14px}
+.hero button.on{background:#f5c518;color:#111;border-color:#f5c518}
+.chips{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none}
+.chips button{white-space:nowrap}
+.rate{color:#f5c518;font-weight:700;margin-left:6px}
+.center{text-align:center;margin:20px}
 </style>
 </head>
 <body>
@@ -123,7 +131,7 @@ function card(m) {
     btn('react:'+k, `${e} ${Object.values(r).filter(v => v===k).length}`, m.id, r[me]===k?'on':'')).join('');
   const own = me && users[me] && (m.owner===me || isAdmin);
   return `<article class="card">${m.poster?.startsWith('https://') ? `<img class="poster" draggable="false" loading="lazy" src="${esc(m.poster)}" alt="">` : '<div class="poster">🎬</div>'}
-  <div class="info"><div><b>${esc(m.title)}</b><span class="tag" title="${others(m)} others have this">${others(m)}</span></div>
+  <div class="info"><div><b>${esc(m.title)}</b><button class="tag" data-a="who" data-id="${m.id}" title="See who else has this">${others(m)}</button></div>
   <small>${esc(m.genre)}, ${esc(m.year||'year unknown')}<br>${esc(m.lang||'language unknown')}, ${m.type==='tv'?'Web series':'Movie'}</small>
   ${m.note ? `<small>“${esc(m.note)}”</small>` : ''}
   <small>${esc(u.avatar)} ${esc(u.name)}</small>
@@ -147,7 +155,7 @@ let found = {q:'', list:[]}, st;
 function resultCard(h, i) {
   const p = fromTmdb(h), have = movies.some(x => x.owner === me && key(x) === key(p));
   return `<article class="card">${p.poster ? `<img class="poster" src="${esc(p.poster)}" alt="">` : '<div class="poster">🎬</div>'}
-  <div class="info"><b>${esc(p.title)}</b><small>${esc(p.year || 'year unknown')}, ${esc(p.lang)}, ${p.type==='tv' ? 'Web series' : 'Movie'}</small>
+  <div class="info"><div><b>${esc(p.title)}</b>${h.vote_average ? `<span class="rate">★ ${h.vote_average.toFixed(1)}</span>` : ''}</div><small>${esc(p.year || 'year unknown')}, ${esc(p.lang)}, ${p.type==='tv' ? 'Web series' : 'Movie'}</small>
   ${have ? '<button disabled>✓ In your list</button>' : `<select aria-label="Genre">${opts(GENRES, p.genre)}</select>${btn('tmdb','+ Add',i,'main')}`}</div></article>`;
 }
 
@@ -160,6 +168,50 @@ async function searchTmdb() {
   } catch { found = {q:mine, list:[], msg:'<p class="dim">Search failed. Check your TMDB key or network.</p>'} }
   if (q === mine) render();
 }
+
+const REGIONS = {'':'All', hollywood:'Hollywood', bollywood:'Bollywood', south:'South Indian', korean:'Korean', japanese:'Japanese'};
+const RQ = {hollywood:'&with_original_language=en&with_origin_country=US', bollywood:'&with_original_language=hi&with_origin_country=IN', south:'&with_original_language=ta%7Cte%7Cml%7Ckn', korean:'&with_original_language=ko', japanese:'&with_original_language=ja'};
+let disc = {type:'movie', region:'', genre:'', year:'', sort:'pop', q:'', list:[], page:1, pages:1, tok:0}, dtm;
+
+async function loadDisc(more) {
+  const d = disc, tv = d.type === 'tv', tok = ++d.tok, dt = tv ? 'first_air_date' : 'primary_release_date';
+  d.loaded = d.busy = true; d.msg = '';
+  if (more) d.page++; else { d.page = 1; d.list = [] }
+  const g = d.genre && ((tv && {Action:10759, 'Science Fiction':10765, War:10768, Fantasy:10765}[d.genre]) || Object.keys(TG).find(i => TG[i] === d.genre && i < 10759));
+  const yr = d.year ? `&${tv ? 'first_air_date_year' : 'primary_release_year'}=${d.year}` : '';
+  const u = d.q ? `search/${d.type}?query=${encodeURIComponent(d.q)}${yr}`
+    : `discover/${d.type}?sort_by=${d.sort==='top' ? 'vote_average' : d.sort==='new' ? dt : 'popularity'}.desc${d.sort==='top' ? '&vote_count.gte=500' : d.sort==='new' ? `&${dt}.lte=${new Date().toISOString().slice(0,10)}&vote_count.gte=10` : ''}${RQ[d.region] || ''}${g ? '&with_genres=' + g : ''}${yr}`;
+  queueMicrotask(render);
+  try {
+    const r = await fetch(`https://api.themoviedb.org/3/${u}&page=${d.page}&api_key=${TMDB_KEY}`);
+    if (!r.ok) throw 0;
+    const j = await r.json();
+    if (tok !== d.tok) return;
+    d.list = d.list.concat(j.results.filter(x => x.poster_path).map(x => ({...x, media_type:d.type})));
+    d.pages = j.total_pages;
+  } catch { if (tok === d.tok) d.msg = 'Could not reach TMDB. Check your key or network.' }
+  if (tok === d.tok) { d.busy = false; render() }
+}
+
+const imdbControls = () => `<div class="hero"><h2>IMDB</h2>
+  <input id="dsearch" type="search" placeholder="Search any movie or series" value="${esc(disc.q)}">
+  <div class="chips">${Object.entries(REGIONS).map(([k, v]) => btn('dreg', v, k, disc.region===k ? 'on' : '')).join('')}</div>
+  <div class="row">${btn('dtype','Movies','movie',disc.type==='movie'?'on':'')}${btn('dtype','Web series','tv',disc.type==='tv'?'on':'')}
+  <select data-d="genre" aria-label="Genre"><option value="">All genres</option>${opts(GENRES, disc.genre)}</select>
+  <select data-d="year" aria-label="Year"><option value="">Any year</option>${opts(Array.from({length:77}, (_, i) => String(2026 - i)), disc.year)}</select>
+  <select data-d="sort" aria-label="Sort">${[['pop','Popular'],['top','Top rated'],['new','Newest']].map(([v, t]) => `<option value="${v}" ${disc.sort===v?'selected':''}>${t}</option>`).join('')}</select></div></div>`;
+
+const discHtml = () => {
+  const cards = disc.list.map(resultCard).join('');
+  return (cards ? `<div class="grid">${cards}</div>` : `<p class="dim">${disc.busy ? 'Loading…' : disc.msg || 'No titles found. Try other filters.'}</p>`)
+    + (disc.page < disc.pages && !disc.busy ? `<p class="center">${btn('dmore','Load more','','main')}</p>` : '');
+};
+
+document.addEventListener('change', e => { const t = e.target; if (t.dataset.d) { disc[t.dataset.d] = t.value; loadDisc() } });
+document.addEventListener('input', e => {
+  if (e.target.id !== 'dsearch') return;
+  clearTimeout(dtm); dtm = setTimeout(() => { disc.q = e.target.value.trim(); loadDisc() }, 450);
+});
 
 function shelves(list) {
   const by = {};
@@ -190,9 +242,14 @@ function render() {
   clearInterval(timer);
   $('#account').innerHTML = (me ? `<span>${esc(users[me]?.avatar)} ${esc(users[me]?.name||'')}</span>${users[me]?btn('profile','Profile'):''}${btn('logout','Log out')}` : btn('login','Log in / Join','','main'))
     + (isAdmin ? btn('admin','🔒 Admin','',view==='admin'?'on':'') : '');
-  $('#nav').innerHTML = btn('view','Home','home',view==='home'?'on':'') + btn('mine','My Collection','',view===me?'on':'') + btn('view','People','people',view==='people'?'on':'');
+  $('#nav').innerHTML = btn('view','Home','home',view==='home'?'on':'') + btn('view','IMDB','imdb',view==='imdb'?'on':'') + btn('mine','My Collection','',view===me?'on':'') + btn('view','People','people',view==='people'?'on':'');
   const main = $('#main'), count = id => movies.filter(m => m.owner===id).length;
   if (q) main.innerHTML = `<h2>Results for “${esc(q)}”</h2><div class="grid">${found.q===q ? (found.msg || found.list.map(resultCard).join('') || '<p class="dim">No matches on TMDB.</p>') : '<p class="dim">Searching…</p>'}</div>`;
+  else if (view==='imdb') {
+    if (!disc.loaded) loadDisc();
+    if (!$('#dres')) main.innerHTML = imdbControls() + '<div id="dres"></div>';
+    $('#dres').innerHTML = discHtml();
+  }
   else if (view==='home') { main.innerHTML = '<div id="stage"></div>'; startStage() }
   else if (view==='people') main.innerHTML = '<div class="plist">' + Object.entries(users).sort((x, y) => count(y[0]) - count(x[0])).map(([id, u]) => {
     const c = count(id), col = `hsl(${hue(id)} 80% 55%)`;
@@ -295,10 +352,19 @@ document.addEventListener('click', async e => {
       const k = a.slice(6);
       await F.updateDoc(F.doc(db,'movies',id), {['reactions.'+me]: m.reactions?.[me]===k ? F.deleteField() : k});
     }
+    else if (a==='dreg' || a==='dtype') { disc[a==='dreg' ? 'region' : 'type'] = id; $('#dres')?.remove(); loadDisc() }
+    else if (a==='dmore') loadDisc(true);
+    else if (a==='who') {
+      const ids = [...new Set(movies.filter(x => x.owner !== m.owner && key(x) === key(m)).map(x => x.owner))];
+      $('#dlg').innerHTML = `<form method="dialog" style="display:grid;gap:10px"><h3>${esc(m.title)}</h3><p class="dim">${ids.length ? 'Also in these collections' : 'Nobody else has this yet.'}</p>`
+        + ids.map(o => btn('gouser', `${esc(users[o]?.avatar)} ${esc(users[o]?.name)}`, o)).join('') + '<button class="main">Close</button></form>';
+      $('#dlg').showModal();
+    }
+    else if (a==='gouser') { $('#dlg').close(); view = id; render(); scrollTo(0,0) }
     else if (a==='add') movieForm();
     else if (a==='tmdb') {
       if (!users[me]) return alert('Log in to add titles.');
-      await F.addDoc(F.collection(db,'movies'), {...fromTmdb(found.list[id]), genre: el.closest('.card').querySelector('select').value, note:'', owner:me, reactions:{}, at:Date.now()});
+      await F.addDoc(F.collection(db,'movies'), {...fromTmdb((view==='imdb' && !q ? disc.list : found.list)[id]), genre: el.closest('.card').querySelector('select').value, note:'', owner:me, reactions:{}, at:Date.now()});
     }
     else if (a==='edit') movieForm(m);
     else if (a==='del') { if (confirm(`Delete “${m.title}”?`)) await F.deleteDoc(F.doc(db,'movies',id)) }
