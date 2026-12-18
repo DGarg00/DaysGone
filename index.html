@@ -34,12 +34,33 @@ dialog form{display:grid;gap:10px}
 #results img{width:34px}
 #results{display:grid;gap:6px;max-height:220px;overflow:auto}
 footer{text-align:center;padding:24px;font-size:12px;color:var(--dim)}
-.count{display:block;font-size:3rem;line-height:1.2;color:#22a652}
+h1{margin:0}
+#search{flex:1 1 200px;max-width:380px;margin:0 auto}
+@media(max-width:640px){#search{order:5;flex-basis:100%;max-width:none}}
+nav{justify-content:space-between;border-bottom:1px solid #8884}
+nav button{border:0;border-bottom:2px solid transparent;border-radius:0;background:none;font-weight:600;padding:10px 4px}
+nav button.on{background:none;color:var(--accent);border-color:var(--accent)}
+#stage{position:relative;height:calc(100vh - 190px);min-height:420px;perspective:900px;overflow:hidden}
+.blk{position:absolute;width:200px;height:110px;display:flex;gap:8px;align-items:center;text-align:left;padding:8px;border:0;border-radius:12px;color:#fff;box-shadow:0 14px 30px #0006;opacity:0;animation:pop 3s ease-in-out forwards}
+.blk img{height:100%;border-radius:6px}
+.blk small{display:block;color:#ffffffcc}
+@keyframes pop{0%{opacity:0;transform:var(--t) scale(.6)}20%,80%{opacity:.95}100%{opacity:0;transform:var(--t) scale(1.05)}}
+.shelf{display:flex;gap:12px;overflow-x:auto;padding:4px 2px 12px;scroll-snap-type:x proximity;scrollbar-width:none;cursor:grab;user-select:none;overscroll-behavior-x:contain}
+.shelf::-webkit-scrollbar{display:none}
+.shelf .card{flex:0 0 140px;scroll-snap-align:start}
+.shelf.drag{cursor:grabbing;scroll-snap-type:none}
+section h3{margin:18px 0 2px}
+.plist{display:grid;gap:10px;margin-top:10px}
+.prow{display:flex;gap:14px;align-items:center;text-align:left;padding:12px 16px;width:100%}
+.prow .av{font-size:2rem}
+.prow .num{font-size:2.6rem;min-width:3.4ch;text-align:right;line-height:1}
+.prow span:last-child{border-left:2px solid var(--dim);padding-left:14px}
 </style>
 </head>
 <body>
 <header>
   <h1>DaysGone</h1>
+  <input id="search" type="search" placeholder="Search titles, genres, people">
   <span id="account" class="row"></span>
   <button id="mode" title="Light or dark"></button>
   <select id="theme" aria-label="Theme">
@@ -54,12 +75,7 @@ footer{text-align:center;padding:24px;font-size:12px;color:var(--dim)}
 
 <script type="module">
 // ====== FILL THESE IN (see README) ======
-const firebaseConfig = {
-  apiKey: "AIzaSyBC0fSzSiEsXZyMwl4NLm1Yb9Ai4jTZY6g",
-  authDomain: "daysgone-6050e.firebaseapp.com",
-  projectId: "daysgone-6050e",
-  appId: "1:446653595125:web:aeb654b169466859d4f4bc"
-};
+const firebaseConfig = { apiKey:"AIzaSyBC0fSzSiEsXZyMwl4NLm1Yb9Ai4jTZY6g", authDomain:"daysgone-6050e.firebaseapp.com", projectId:"daysgone-6050e", appId:"1:446653595125:web:aeb654b169466859d4f4bc" };
 const TMDB_KEY = "028ca9333fc975455155ca5b246e3580";
 // ========================================
 
@@ -86,13 +102,13 @@ const app = initializeApp(firebaseConfig), auth = A.getAuth(app), db = F.getFire
 const email = u => u.trim().toLowerCase() + '@daysgone.example.com';
 
 let me = null, isAdmin = false, unlocked = false, users = {}, movies = [], banned = [];
-let view = 'all', q = '', genre = '';
+let view = 'home', q = '';
 
 const fail = e => alert(e.code === 'permission-denied' ? 'You do not have permission to do that.' : e.message);
 F.onSnapshot(F.collection(db,'users'), s => { users = Object.fromEntries(s.docs.map(d => [d.id, d.data()])); render() }, fail);
 F.onSnapshot(F.collection(db,'movies'), s => { movies = s.docs.map(d => ({id:d.id, ...d.data()})).sort((a,b) => b.at - a.at); render() }, fail);
 A.onAuthStateChanged(auth, async u => {
-  me = u?.uid || null; unlocked = false; view = 'all';
+  me = u?.uid || null; unlocked = false; view = 'home';
   isAdmin = !!me && (await F.getDoc(F.doc(db,'admins',me))).exists();
   render();
 });
@@ -104,7 +120,7 @@ function card(m) {
   const react = [['like','👍'],['meh','😐'],['dislike','👎']].map(([k,e]) =>
     btn('react:'+k, `${e} ${Object.values(r).filter(v => v===k).length}`, m.id, r[me]===k?'on':'')).join('');
   const own = me && users[me] && (m.owner===me || isAdmin);
-  return `<article class="card">${m.poster?.startsWith('https://') ? `<img class="poster" loading="lazy" src="${esc(m.poster)}" alt="">` : '<div class="poster">🎬</div>'}
+  return `<article class="card">${m.poster?.startsWith('https://') ? `<img class="poster" draggable="false" loading="lazy" src="${esc(m.poster)}" alt="">` : '<div class="poster">🎬</div>'}
   <div class="info"><b>${esc(m.title)}</b>
   <small>${esc(m.genre)}, ${esc(m.year||'year unknown')}<br>${esc(m.lang||'language unknown')}, ${m.type==='tv'?'Web series':'Movie'}</small>
   ${m.note ? `<small>“${esc(m.note)}”</small>` : ''}
@@ -113,30 +129,68 @@ function card(m) {
   <div class="row">${own ? btn('edit','✏️ Edit',m.id)+btn('del','🗑️',m.id) : ''}${users[me] && m.owner!==me ? btn('copy','➕ My list',m.id) : ''}</div></div></article>`;
 }
 
-function grid() {
-  const list = movies.filter(m => (view==='all' || m.owner===view) && (!genre || m.genre===genre) && m.title.toLowerCase().includes(q));
-  return list.map(card).join('') || '<p class="dim">Nothing here yet.</p>';
+const hue = id => { let h = 0; for (const c of id) h = (h*31 + c.charCodeAt(0)) % 360; return h };
+let timer, k = 0, ds = null;
+
+function shelves(list) {
+  const by = {};
+  list.forEach(m => (by[m.genre || 'Other'] ||= []).push(m));
+  return Object.entries(by).sort((x, y) => y[1].length - x[1].length).map(([g, ms]) =>
+    `<section><h3>${esc(g)} <small>${ms.length}</small></h3><div class="shelf">${ms.map(card).join('')}</div></section>`).join('')
+    || '<p class="dim">Nothing here yet.</p>';
+}
+
+function startStage() {
+  const st = $('#stage');
+  if (!movies.length) { st.innerHTML = '<p class="dim">Add a title and it will light up the home page.</p>'; return }
+  const spawn = () => {
+    const m = movies[Math.random()*movies.length | 0], u = users[m.owner], r = Math.random;
+    if (document.hidden || !u) return;
+    const b = document.createElement('button');
+    b.dataset.a = 'view'; b.dataset.id = m.owner; b.className = 'blk';
+    b.style.cssText = `left:min(${r()*100|0}%,calc(100% - 200px));top:min(${r()*100|0}%,calc(100% - 110px));z-index:${r()*50|0};background:hsl(${k++*137%360} 70% 42%);animation-duration:${2.5+r()}s;--t:rotateX(${r()*40-20}deg) rotateY(${r()*50-25}deg) translateZ(${r()*120-40}px)`;
+    b.innerHTML = `${m.poster?.startsWith('https://') ? `<img src="${esc(m.poster)}" alt="">` : ''}<span><b>${esc(m.title)}</b><small>${esc(m.genre)}, ${esc(m.year)}<br>${esc(u.avatar)} ${esc(u.name)}</small></span>`;
+    b.onanimationend = () => b.remove();
+    st.append(b);
+  };
+  for (let i = 0; i < 4; i++) spawn();
+  timer = setInterval(spawn, 450);
 }
 
 function render() {
-  if (view==='admin' && !(isAdmin && unlocked)) view = 'all';
-  $('#account').innerHTML = me ? `<span>${esc(users[me]?.avatar)} ${esc(users[me]?.name||'')}</span>${users[me]?btn('profile','Profile'):''}${btn('logout','Log out')}` : btn('login','Log in / Join','','main');
-  $('#nav').innerHTML = btn('view','🎞️ All','all',view==='all'?'on':'') + btn('view','👥 People','people',view==='people'?'on':'')
-    + (users[me] ? btn('view','⭐ My collection',me,view===me?'on':'') + btn('add','+ Add title','','main') : '')
+  if (view==='admin' && !(isAdmin && unlocked)) view = 'home';
+  clearInterval(timer);
+  $('#account').innerHTML = (me ? `<span>${esc(users[me]?.avatar)} ${esc(users[me]?.name||'')}</span>${users[me]?btn('profile','Profile'):''}${btn('logout','Log out')}` : btn('login','Log in / Join','','main'))
     + (isAdmin ? btn('admin','🔒 Admin','',view==='admin'?'on':'') : '');
-  const main = $('#main');
-  if (view==='people') main.innerHTML = '<div class="grid">' + Object.entries(users).map(([id,u]) =>
-    `<button class="card person" data-a="view" data-id="${esc(id)}"><span>${esc(u.avatar)}</span><b>${esc(u.name)}</b><strong class="count">${movies.filter(m=>m.owner===id).length}</strong></button>`).join('') + '</div>';
-  else if (view==='admin') main.innerHTML = `<h2>Admin</h2><p>${Object.keys(users).length} people, ${movies.length} titles. You can edit or delete any title from the All tab.</p>${btn('newuser','+ Add user','','main')}`
+  $('#nav').innerHTML = btn('view','Home','home',view==='home'?'on':'') + btn('mine','My Collection','',view===me?'on':'') + btn('view','People','people',view==='people'?'on':'');
+  const main = $('#main'), count = id => movies.filter(m => m.owner===id).length;
+  if (q) {
+    const hits = movies.filter(m => [m.title, m.genre, users[m.owner]?.name].join(' ').toLowerCase().includes(q));
+    main.innerHTML = `<h2>Results for “${esc(q)}”</h2><div class="grid">${hits.map(card).join('') || '<p class="dim">No matches.</p>'}</div>`;
+  }
+  else if (view==='home') { main.innerHTML = '<div id="stage"></div>'; startStage() }
+  else if (view==='people') main.innerHTML = '<div class="plist">' + Object.entries(users).sort((x, y) => count(y[0]) - count(x[0])).map(([id, u]) => {
+    const c = count(id), col = `hsl(${hue(id)} 80% 55%)`;
+    return `<button class="prow" data-a="view" data-id="${esc(id)}"><span class="av">${esc(u.avatar)}</span><b class="num" style="color:${col}">${c}</b><span><b>${esc(u.name)}</b> has wasted <b style="color:${col}">~${(c*2/24).toFixed(1)} days</b> of life just watching</span></button>`;
+  }).join('') + '</div>';
+  else if (view==='admin') main.innerHTML = `<h2>Admin</h2><p>${Object.keys(users).length} people, ${movies.length} titles. You can edit or delete any title from its collection.</p>${btn('newuser','+ Add user','','main')}`
     + Object.entries(users).map(([id,u]) => `<p class="row">${esc(u.avatar)} <b>${esc(u.name)}</b>${btn('rename','Rename',id)}${id!==me?btn('remove','Delete user',id):''}</p>`).join('');
   else {
     const mine = movies.filter(m => m.owner===view);
-    const title = view==='all' ? '' : `<h2>${esc(users[view]?.avatar)} ${esc(users[view]?.name)}</h2><p class="dim">${mine.filter(m=>m.type!=='tv').length} movies, ${mine.filter(m=>m.type==='tv').length} series</p>`;
-    main.innerHTML = `${title}<div class="row"><input id="q" placeholder="Search titles" value="${esc(q)}"><select id="gf" aria-label="Genre"><option value="">All genres</option>${opts(GENRES,genre)}</select></div><div class="grid" id="grid">${grid()}</div>`;
-    $('#q').oninput = e => { q = e.target.value.toLowerCase(); $('#grid').innerHTML = grid() };
-    $('#gf').onchange = e => { genre = e.target.value; $('#grid').innerHTML = grid() };
+    main.innerHTML = `<div class="row"><h2>${esc(users[view]?.avatar)} ${esc(users[view]?.name || '?')}</h2>${view===me && users[me] ? btn('add','+ Add title','','main') : ''}</div><p class="dim">${mine.filter(m=>m.type!=='tv').length} movies, ${mine.filter(m=>m.type==='tv').length} series</p>${shelves(mine)}`;
   }
 }
+
+$('#search').oninput = e => { q = e.target.value.trim().toLowerCase(); render() };
+// Mouse drag-to-scroll on shelves (touch and trackpads scroll natively)
+document.addEventListener('mousedown', e => { const sh = e.target.closest('.shelf'); if (sh) ds = {sh, x:e.pageX, l:sh.scrollLeft, moved:false} });
+document.addEventListener('mousemove', e => {
+  if (!ds) return;
+  const dx = e.pageX - ds.x;
+  if (Math.abs(dx) > 5) { ds.moved = true; ds.sh.classList.add('drag') }
+  if (ds.moved) ds.sh.scrollLeft = ds.l - dx;
+});
+document.addEventListener('mouseup', () => { if (ds) { ds.sh.classList.remove('drag'); setTimeout(() => ds = null) } });
 
 // One dialog for every form
 function dialog(title, body, onSave) {
@@ -192,10 +246,11 @@ function movieForm(old) {
 }
 
 document.addEventListener('click', async e => {
-  const el = e.target.closest('[data-a]'); if (!el) return;
+  const el = e.target.closest('[data-a]'); if (ds?.moved || !el) return;
   const {a, id} = el.dataset, m = movies.find(x => x.id===id);
   try {
-    if (a==='view') { view = id; q = genre = ''; render() }
+    if (a==='view') { view = id; $('#search').value = q = ''; render(); scrollTo(0,0) }
+    else if (a==='mine') { if (users[me]) { view = me; $('#search').value = q = ''; render() } else document.querySelector('[data-a=login]')?.click() }
     else if (a==='logout') await A.signOut(auth);
     else if (a==='login') {
       dialog('Log in', loginFields, f => A.signInWithEmailAndPassword(auth, email(f.user), f.pass));
